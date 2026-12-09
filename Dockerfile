@@ -10,7 +10,7 @@ COPY public/ ./public/
 COPY vite.config.js ./
 RUN npm run build
 
-FROM php:8.3-apache AS php-base
+FROM php:8.5-apache AS php-base
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -18,7 +18,8 @@ RUN apt-get update \
         libonig-dev \
         libsqlite3-dev \
         libxml2-dev \
-    && docker-php-ext-install curl mbstring pdo_sqlite xml \
+        libzip-dev \
+    && docker-php-ext-install curl mbstring pdo_sqlite xml zip \
     && a2enmod rewrite \
     && rm -rf /var/lib/apt/lists/*
 
@@ -67,4 +68,4 @@ VOLUME ["/var/lib/ambicioso"]
 
 EXPOSE 80
 
-CMD ["sh", "-c", "touch \"$DB_DATABASE\" && chown www-data:www-data \"$DB_DATABASE\" && php artisan migrate --force && exec apache2-foreground"]
+CMD ["sh", "-c", "if [ -z \"$APP_KEY\" ]; then if [ ! -s /var/lib/ambicioso/app.key ]; then umask 077; php artisan key:generate --show --no-ansi > /var/lib/ambicioso/app.key; fi; APP_KEY=\"$(cat /var/lib/ambicioso/app.key)\"; export APP_KEY; fi; touch \"$DB_DATABASE\" && chown www-data:www-data \"$DB_DATABASE\" && php artisan migrate --force && exec apache2-foreground"]
