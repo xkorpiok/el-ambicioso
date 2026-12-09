@@ -1,6 +1,7 @@
-import { useState } from 'react';
-
-const API_URL = import.meta.env.VITE_API_URL ?? '';
+import { useEffect, useState } from 'react';
+import GameChat from './GameChat';
+import { getJson, postJson } from '../api';
+const PLAYER_SESSION_KEY = 'ambicioso.player-session';
 const LOSS_MESSAGES = [
     '¡Ajá, mi llave, {player}! Ese uno se llevó tus puntos de paseo.',
     '¡Ave María, pues, {player}! Qué susto tan berraco; el dado te dejó viendo un chispero, parcero.',
@@ -28,32 +29,6 @@ function formatCOP(amount) {
 
 function getTotalPot(players) {
     return players.reduce((total, player) => total + Number(player.bet ?? 0), 0);
-}
-
-async function postJson(path, body = {}) {
-    const response = await fetch(`${API_URL}/api${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(body),
-    });
-
-    let data;
-    try {
-        data = await response.json();
-    } catch {
-        throw new Error(response.ok
-            ? 'La API devolvió una respuesta inválida.'
-            : `La solicitud falló (HTTP ${response.status}).`);
-    }
-
-    if (!response.ok) {
-        const validationMessage = data.errors
-            ? Object.values(data.errors).flat().join(' ')
-            : null;
-        throw new Error(validationMessage ?? data.message ?? 'No se pudo completar la acción.');
-    }
-
-    return data.game ?? data;
 }
 
 function VictoryEffects() {
@@ -92,16 +67,66 @@ export default function AmbiciosoGame() {
     const [targetScore, setTargetScore] = useState(100);
     const [betPerPlayer, setBetPerPlayer] = useState('');
     const [game, setGame] = useState(null);
+    const [playerToken, setPlayerToken] = useState(null);
+    const [myPlayerIndex, setMyPlayerIndex] = useState(null);
+    const [joinMode, setJoinMode] = useState(() => new URLSearchParams(window.location.search).has('join'));
+    const [joinCode, setJoinCode] = useState(() => new URLSearchParams(window.location.search).get('join') ?? '');
+    const [joinName, setJoinName] = useState('');
     const [loading, setLoading] = useState(false);
     const [isRolling, setIsRolling] = useState(false);
     const [error, setError] = useState('');
     const [announcement, setAnnouncement] = useState(null);
     const [announcementId, setAnnouncementId] = useState(0);
+    const [copied, setCopied] = useState(false);
 
     const currentPlayer = game?.players?.[game.current_player_index];
     const hasWinner = game?.status === 'finished';
+    const isMyTurn = myPlayerIndex === game?.current_player_index;
     const registrationPot = players.length * (Number(betPerPlayer) || 0);
     const totalPot = game ? getTotalPot(game.players) : 0;
+
+    useEffect(() => {
+        let isActive = true;
+
+        async function restorePlayerSession() {
+            if (new URLSearchParams(window.location.search).has('join')) {
+                return;
+            }
+
+            try {
+                const storedSession = window.sessionStorage.getItem(PLAYER_SESSION_KEY);
+
+                if (!storedSession) {
+                    return;
+                }
+
+                const session = JSON.parse(storedSession);
+                const response = await getJson(
+                    `/games/${session.gameId}`,
+                    session.playerToken,
+                    session.playerIndex
+                );
+
+                if (!isActive) {
+                    return;
+                }
+
+                setGame(response.game);
+                setPlayerToken(session.playerToken);
+                setMyPlayerIndex(session.playerIndex);
+            } catch (requestError) {
+                if (isActive) {
+                    setError(requestError.message);
+                }
+            }
+        }
+
+        restorePlayerSession();
+
+        return () => {
+            isActive = false;
+        };
+    }, []);
 
     function updatePlayer(index, name) {
         setPlayers((current) => current.map((player, i) => (i === index ? name : player)));
@@ -123,7 +148,7 @@ export default function AmbiciosoGame() {
         setAnnouncement(null);
 
         try {
-            const updatedGame = await action();
+            const { game: updatedGame } = await action();
             setGame(updatedGame);
             if (updatedGame.status === 'finished') {
                 showAnnouncement('win', updatedGame.winner, getTotalPot(updatedGame.players));
@@ -145,14 +170,14 @@ export default function AmbiciosoGame() {
 
         try {
             const [updatedGame] = await Promise.all([
-                postJson(`/games/${game.id}/roll`),
+                postJson(`/games/${game.id}/roll`, {}, playerToken, myPlayerIndex),
                 new Promise((resolve) => window.setTimeout(resolve, 750)),
             ]);
-            setGame(updatedGame);
+            setGame(updatedGame.game);
 
-            if (updatedGame.status === 'finished') {
-                showAnnouncement('win', updatedGame.winner, getTotalPot(updatedGame.players));
-            } else if (updatedGame.current_player_index !== previousPlayerIndex) {
+            if (updatedGame.game.status === 'finished') {
+                showAnnouncement('win', updatedGame.game.winner, getTotalPot(updatedGame.game.players));
+            } else if (updatedGame.game.current_player_index !== previousPlayerIndex) {
                 showAnnouncement('loss', game.players[previousPlayerIndex].name);
             }
         } catch (requestError) {
@@ -179,20 +204,76 @@ export default function AmbiciosoGame() {
 
     function startGame(event) {
         event.preventDefault();
-        runAction(() => postJson('/games', {
+        setLoading(true);
+        setError('');
+
+        postJson('/games', {
             target_score: Number(targetScore),
             bet_per_player: Number(betPerPlayer),
             players: players.map((name) => name.trim()),
-        }));
+        }).then((response) => {
+            setGame(response.game);
+            setPlayerToken(response.player_token);
+            setMyPlayerIndex(response.player_index);
+            window.sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify({
+                gameId: response.game.id,
+                playerToken: response.player_token,
+                playerIndex: response.player_index,
+            }));
+            window.history.replaceState({}, '', `?room=${response.game.join_code}`);
+        }).catch((requestError) => {
+            setError(requestError.message);
+        }).finally(() => {
+            setLoading(false);
+        });
+    }
+
+    function joinGame(event) {
+        event.preventDefault();
+        setLoading(true);
+        setError('');
+
+        postJson('/games/join', {
+            join_code: joinCode,
+            name: joinName,
+        }).then((response) => {
+            setGame(response.game);
+            setPlayerToken(response.player_token);
+            setMyPlayerIndex(response.player_index);
+            window.sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify({
+                gameId: response.game.id,
+                playerToken: response.player_token,
+                playerIndex: response.player_index,
+            }));
+            window.history.replaceState({}, '', `?room=${response.game.join_code}`);
+        }).catch((requestError) => {
+            setError(requestError.message);
+        }).finally(() => {
+            setLoading(false);
+        });
+    }
+
+    async function copyInviteLink() {
+        try {
+            await navigator.clipboard.writeText(`${window.location.origin}/?join=${game.join_code}`);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 2000);
+        } catch {
+            setError('No se pudo copiar el enlace. Comparte el código de sala manualmente.');
+        }
     }
 
     function resetGame() {
         setGame(null);
+        setPlayerToken(null);
+        setMyPlayerIndex(null);
         setError('');
         setAnnouncement(null);
         setPlayers(['', '']);
         setTargetScore(100);
         setBetPerPlayer('');
+        window.sessionStorage.removeItem(PLAYER_SESSION_KEY);
+        window.history.replaceState({}, '', window.location.pathname);
     }
 
     if (!game) {
@@ -212,92 +293,193 @@ export default function AmbiciosoGame() {
                     </header>
                     <p className="mt-3 text-slate-300">Tira, arriesga o guarda antes de que salga un uno.</p>
 
-                    <form className="mt-8 space-y-6" onSubmit={startGame}>
-                        <label className="block">
-                            <span className="mb-2 block text-sm font-semibold text-slate-300">Puntuación objetivo</span>
-                            <input
-                                type="number"
-                                min="10"
-                                max="1000"
-                                required
-                                value={targetScore}
-                                onChange={(event) => setTargetScore(event.target.value)}
-                                className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                            />
-                        </label>
-
-                        <label className="block">
-                            <span className="mb-2 block text-sm font-semibold text-slate-300">Apuesta fija por jugador (COP)</span>
-                            <input
-                                type="number"
-                                min="1"
-                                max="1000000000"
-                                step="1"
-                                required
-                                value={betPerPlayer}
-                                onChange={(event) => setBetPerPlayer(event.target.value)}
-                                placeholder="Ej. 5000"
-                                className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                            />
-                        </label>
-
-                        <div>
-                            <div className="mb-3 flex items-center justify-between">
-                                <span className="text-sm font-semibold text-slate-300">Jugadores ({players.length}/10)</span>
+                    <form className="mt-8 space-y-6" onSubmit={joinMode ? joinGame : startGame}>
+                        {joinMode ? (
+                            <>
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Código de sala</span>
+                                    <input
+                                        type="text"
+                                        required
+                                        maxLength="8"
+                                        value={joinCode}
+                                        onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
+                                        placeholder="Ej. A1B2C3D4"
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 uppercase outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    />
+                                </label>
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Tu nombre en la sala</span>
+                                    <input
+                                        type="text"
+                                        required
+                                        maxLength="80"
+                                        value={joinName}
+                                        onChange={(event) => setJoinName(event.target.value)}
+                                        placeholder="Usa el nombre que te asignaron"
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    />
+                                </label>
+                                <p className="text-sm text-slate-400">Pide al creador el código y el nombre que registró para ti.</p>
+                                {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
                                 <button
-                                    type="button"
-                                    onClick={addPlayer}
-                                    disabled={players.length >= 10 || loading}
-                                    className="text-sm font-bold text-amber-400 transition hover:text-amber-300 disabled:opacity-40"
+                                    type="submit"
+                                    disabled={loading}
+                                    className="w-full rounded-xl bg-amber-400 px-5 py-3.5 font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-60"
                                 >
-                                    + Agregar jugador
+                                    {loading ? 'Uniéndote...' : 'Unirme a la sala'}
                                 </button>
-                            </div>
-                            <div className="space-y-3">
-                                {players.map((name, index) => (
-                                    <div key={index} className="flex gap-2">
-                                        <input
-                                            type="text"
-                                            required
-                                            maxLength="80"
-                                            value={name}
-                                            onChange={(event) => updatePlayer(index, event.target.value)}
-                                            placeholder={`Nombre del jugador ${index + 1}`}
-                                            aria-label={`Nombre del jugador ${index + 1}`}
-                                            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                                        />
+                            </>
+                        ) : (
+                            <>
+                                <p className="text-sm text-slate-400">El primer jugador eres tú. Comparte el código para que los demás entren desde sus computadores.</p>
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Puntuación objetivo</span>
+                                    <input
+                                        type="number"
+                                        min="10"
+                                        max="1000"
+                                        required
+                                        value={targetScore}
+                                        onChange={(event) => setTargetScore(event.target.value)}
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    />
+                                </label>
+
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Apuesta fija por jugador (COP)</span>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        max="1000000000"
+                                        step="1"
+                                        required
+                                        value={betPerPlayer}
+                                        onChange={(event) => setBetPerPlayer(event.target.value)}
+                                        placeholder="Ej. 5000"
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    />
+                                </label>
+
+                                <div>
+                                    <div className="mb-3 flex items-center justify-between">
+                                        <span className="text-sm font-semibold text-slate-300">Jugadores ({players.length}/10)</span>
                                         <button
                                             type="button"
-                                            onClick={() => removePlayer(index)}
-                                            disabled={players.length <= 2 || loading}
-                                            aria-label={`Eliminar jugador ${index + 1}`}
-                                            className="rounded-xl border border-slate-700 px-3 text-slate-400 transition hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
+                                            onClick={addPlayer}
+                                            disabled={players.length >= 10 || loading}
+                                            className="text-sm font-bold text-amber-400 transition hover:text-amber-300 disabled:opacity-40"
                                         >
-                                            ×
+                                            + Agregar jugador
                                         </button>
                                     </div>
-                                ))}
-                            </div>
-                        </div>
+                                    <div className="space-y-3">
+                                        {players.map((name, index) => (
+                                            <div key={index} className="flex gap-2">
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    maxLength="80"
+                                                    value={name}
+                                                    onChange={(event) => updatePlayer(index, event.target.value)}
+                                                    placeholder={index === 0 ? 'Tu nombre (jugador 1)' : `Nombre del jugador ${index + 1}`}
+                                                    aria-label={`Nombre del jugador ${index + 1}`}
+                                                    className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removePlayer(index)}
+                                                    disabled={players.length <= 2 || loading}
+                                                    aria-label={`Eliminar jugador ${index + 1}`}
+                                                    className="rounded-xl border border-slate-700 px-3 text-slate-400 transition hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
 
-                        <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-4">
-                            <div>
-                                <p className="text-sm font-bold text-amber-100">Premio acumulado</p>
-                                <p className="mt-1 text-xs text-amber-100/70">{players.length} jugadores × {formatCOP(Number(betPerPlayer) || 0)}</p>
-                            </div>
-                            <p className="text-right text-xl font-black text-amber-300">{formatCOP(registrationPot)}</p>
-                        </div>
+                                <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-4">
+                                    <div>
+                                        <p className="text-sm font-bold text-amber-100">Premio acumulado</p>
+                                        <p className="mt-1 text-xs text-amber-100/70">{players.length} jugadores × {formatCOP(Number(betPerPlayer) || 0)}</p>
+                                    </div>
+                                    <p className="text-right text-xl font-black text-amber-300">{formatCOP(registrationPot)}</p>
+                                </div>
 
-                        {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
+                                {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
 
+                                <button
+                                    type="submit"
+                                    disabled={loading}
+                                    className="w-full rounded-xl bg-amber-400 px-5 py-3.5 font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-60"
+                                >
+                                    {loading ? 'Creando sala...' : 'Crear sala e invitar'}
+                                </button>
+                            </>
+                        )}
                         <button
-                            type="submit"
-                            disabled={loading}
-                            className="w-full rounded-xl bg-amber-400 px-5 py-3.5 font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-60"
+                            type="button"
+                            onClick={() => {
+                                setJoinMode((current) => !current);
+                                setError('');
+                            }}
+                            className="w-full rounded-xl border border-slate-600 px-5 py-3 font-bold transition hover:border-amber-400 hover:text-amber-300"
                         >
-                            {loading ? 'Iniciando...' : 'Iniciar partida'}
+                            {joinMode ? 'Crear una sala nueva' : 'Unirme a una sala'}
                         </button>
                     </form>
+                </section>
+                <GameFooter />
+            </main>
+        );
+    }
+
+    if (game.status === 'waiting') {
+        return (
+            <main className="game-screen flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-10 text-slate-100">
+                <section className="mx-auto w-full max-w-xl rounded-3xl border border-white/15 bg-slate-950/85 p-6 shadow-2xl backdrop-blur-md sm:p-10">
+                    <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Sala de espera</p>
+                    <h1 className="mt-2 text-4xl font-black tracking-tight">El Ambicioso</h1>
+                    <p className="mt-3 text-slate-300">Comparte el enlace o el código. Cada jugador debe unirse con el nombre que registraste.</p>
+
+                    <div className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4">
+                        <div>
+                            <p className="text-xs font-bold uppercase tracking-wider text-amber-100/70">Código de sala</p>
+                            <p className="mt-1 text-3xl font-black tracking-[0.2em] text-amber-300">{game.join_code}</p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={copyInviteLink}
+                            className="rounded-xl bg-amber-400 px-4 py-3 text-sm font-black text-slate-950 transition hover:bg-amber-300"
+                        >
+                            {copied ? 'Enlace copiado' : 'Copiar invitación'}
+                        </button>
+                    </div>
+
+                    <div className="mt-7 space-y-3">
+                        <h2 className="font-bold">Jugadores</h2>
+                        {game.players.map((player, index) => (
+                            <div key={`${player.name}-${index}`} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-4 py-3">
+                                <span className="font-semibold">{player.name}{index === myPlayerIndex ? ' (tú)' : ''}</span>
+                                <span className={`text-sm ${player.joined ? 'text-emerald-300' : 'text-slate-400'}`}>
+                                    {player.joined ? 'Unido' : 'Esperando'}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+
+                    <p className="mt-5 text-sm text-slate-400">
+                        La partida comenzará automáticamente cuando todos los jugadores se hayan unido.
+                    </p>
+                    <GameChat
+                        gameId={game.id}
+                        playerToken={playerToken}
+                        playerIndex={myPlayerIndex}
+                        onGameUpdate={setGame}
+                    />
+                    {error && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
                 </section>
                 <GameFooter />
             </main>
@@ -316,7 +498,7 @@ export default function AmbiciosoGame() {
                             className="h-14 w-14 shrink-0 object-contain"
                         />
                         <div>
-                            <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Partida en curso</p>
+                            <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Sala {game.join_code}</p>
                             <h1 className="mt-1 text-4xl font-black tracking-tight">El Ambicioso</h1>
                         </div>
                     </div>
@@ -347,6 +529,9 @@ export default function AmbiciosoGame() {
                         <section className="rounded-3xl border border-slate-800 bg-slate-900 p-6 sm:p-8">
                             <p className="text-sm font-semibold text-slate-400">Turno de</p>
                             <h2 className="mt-1 truncate text-3xl font-black text-amber-300">{currentPlayer?.name}</h2>
+                            <p className="mt-1 text-sm text-slate-400">
+                                {isMyTurn ? 'Es tu turno.' : `Esperando el turno de ${currentPlayer?.name}.`}
+                            </p>
 
                             <div className="mt-7 grid grid-cols-2 gap-3">
                                 <div className="rounded-2xl bg-slate-800 p-4">
@@ -369,14 +554,14 @@ export default function AmbiciosoGame() {
                             <div className="mt-6 grid grid-cols-2 gap-3">
                                 <button
                                     onClick={rollDice}
-                                    disabled={loading || hasWinner}
+                                    disabled={loading || hasWinner || !isMyTurn}
                                     className="rounded-xl bg-amber-400 px-4 py-3 font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-50"
                                 >
                                     {isRolling ? 'Tirando...' : loading ? 'Cargando...' : 'Tirar dado'}
                                 </button>
                                 <button
-                                    onClick={() => runAction(() => postJson(`/games/${game.id}/hold`))}
-                                    disabled={loading || game.turn_accumulated === 0 || hasWinner}
+                                    onClick={() => runAction(() => postJson(`/games/${game.id}/hold`, {}, playerToken, myPlayerIndex))}
+                                    disabled={loading || game.turn_accumulated === 0 || hasWinner || !isMyTurn}
                                     className="rounded-xl border border-slate-600 px-4 py-3 font-bold transition hover:border-emerald-400 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
                                 >
                                     Guardar puntos
@@ -423,6 +608,13 @@ export default function AmbiciosoGame() {
                         </section>
                     </div>
                 )}
+
+                <GameChat
+                    gameId={game.id}
+                    playerToken={playerToken}
+                    playerIndex={myPlayerIndex}
+                    onGameUpdate={setGame}
+                />
 
                 {announcement && (
                     <section

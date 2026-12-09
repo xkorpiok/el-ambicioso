@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\ChatMessageSent;
+use App\Events\GameUpdated;
 use App\Http\Controllers\Controller;
+use App\Models\ChatMessage;
 use App\Models\Game;
 use App\Support\GameDice;
+use Illuminate\Broadcasting\Broadcasters\PusherBroadcaster;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class GameController extends Controller
 {
@@ -26,32 +32,181 @@ class GameController extends Controller
             'target_score' => ['required', 'integer', 'min:10', 'max:1000'],
             'bet_per_player' => ['required', 'integer', 'min:1', 'max:1000000000'],
             'players' => ['required', 'array', 'min:2', 'max:10'],
-            'players.*' => ['required', 'string', 'min:1', 'max:80'],
+            'players.*' => ['required', 'string', 'min:1', 'max:80', 'distinct:ignore_case'],
         ])->validate();
 
+        $players = array_map(
+            static fn (string $name): array => [
+                'name' => $name,
+                'score' => 0,
+                'bet' => $validated['bet_per_player'],
+                'token_hash' => null,
+            ],
+            $validated['players']
+        );
+        $playerToken = Str::random(64);
+        $players[0]['token_hash'] = hash('sha256', $playerToken);
+
         $game = Game::create([
+            'join_code' => $this->generateJoinCode(),
             'target_score' => $validated['target_score'],
-            'players' => array_map(
-                static fn (string $name) => [
-                    'name' => $name,
-                    'score' => 0,
-                    'bet' => $validated['bet_per_player'],
-                ],
-                $validated['players']
-            ),
+            'players' => $players,
             'current_player_index' => 0,
             'turn_accumulated' => 0,
-            'status' => 'playing',
+            'status' => 'waiting',
         ]);
 
-        return response()->json(['game' => $game], 201);
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game, $playerToken, 0, 201);
     }
 
-    public function roll(Game $game, GameDice $dice): JsonResponse
+    public function join(Request $request): JsonResponse
     {
-        $game = DB::transaction(function () use ($game, $dice) {
+        $input = $request->all();
+
+        if (isset($input['join_code']) && is_string($input['join_code'])) {
+            $input['join_code'] = Str::upper(trim($input['join_code']));
+        }
+
+        if (isset($input['name']) && is_string($input['name'])) {
+            $input['name'] = trim($input['name']);
+        }
+
+        $validated = validator($input, [
+            'join_code' => ['required', 'string', 'size:8', 'alpha_num'],
+            'name' => ['required', 'string', 'min:1', 'max:80'],
+        ])->validate();
+
+        [$game, $playerToken, $playerIndex] = DB::transaction(function () use ($validated): array {
+            $game = Game::query()
+                ->where('join_code', $validated['join_code'])
+                ->lockForUpdate()
+                ->firstOrFail();
+            abort_if($game->status !== 'waiting', 409, 'La partida ya inició o terminó.');
+
+            $players = $game->players;
+            $playerIndex = null;
+
+            foreach ($players as $index => $player) {
+                if (strcasecmp($player['name'], $validated['name']) !== 0) {
+                    continue;
+                }
+
+                abort_if(isset($player['token_hash']), 409, 'Ese jugador ya se unió a la partida.');
+                $playerIndex = $index;
+                break;
+            }
+
+            abort_if($playerIndex === null, 422, 'Ese nombre no está disponible en esta sala.');
+
+            $playerToken = Str::random(64);
+            $players[$playerIndex]['token_hash'] = hash('sha256', $playerToken);
+            $game->players = $players;
+
+            foreach ($players as $player) {
+                if (! isset($player['token_hash'])) {
+                    $game->save();
+
+                    return [$game, $playerToken, $playerIndex];
+                }
+            }
+
+            $game->status = 'playing';
+            $game->save();
+
+            return [$game, $playerToken, $playerIndex];
+        });
+
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game, $playerToken, $playerIndex);
+    }
+
+    public function show(Game $game, Request $request): JsonResponse
+    {
+        $this->authorizePlayer($game, $request);
+
+        return $this->gameResponse($game);
+    }
+
+    public function messages(Game $game, Request $request): JsonResponse
+    {
+        $this->authorizePlayer($game, $request);
+
+        $messages = $game->chatMessages()
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(fn (ChatMessage $message): array => $this->chatMessageData($message));
+
+        return response()->json(['messages' => $messages]);
+    }
+
+    public function sendMessage(Game $game, Request $request): JsonResponse
+    {
+        $input = $request->all();
+
+        if (isset($input['message']) && is_string($input['message'])) {
+            $input['message'] = trim($input['message']);
+        }
+
+        $validated = validator($input, [
+            'message' => ['required', 'string', 'max:500'],
+        ])->validate();
+        $playerIndex = $this->authorizePlayer($game, $request);
+        $message = $game->chatMessages()->create([
+            'player_index' => $playerIndex,
+            'player_name' => $game->players[$playerIndex]['name'],
+            'message' => $validated['message'],
+        ]);
+        $messageData = $this->chatMessageData($message);
+
+        ChatMessageSent::dispatch($game->id, $messageData);
+
+        return response()->json(['message' => $messageData], 201);
+    }
+
+    public function authorizeBroadcasting(Game $game, Request $request): JsonResponse
+    {
+        $this->authorizePlayer($game, $request);
+
+        $validated = $request->validate([
+            'socket_id' => ['required', 'string', 'regex:/^\d+\.\d+$/'],
+            'channel_name' => ['required', 'string', 'max:100'],
+        ]);
+        $channelName = 'private-games.'.$game->id;
+
+        abort_unless(
+            hash_equals($channelName, $validated['channel_name']),
+            403,
+            'No tienes acceso a esta sala.'
+        );
+
+        $broadcaster = Broadcast::connection('reverb');
+        abort_unless(
+            $broadcaster instanceof PusherBroadcaster,
+            503,
+            'El servicio de tiempo real no está disponible.'
+        );
+
+        $signature = $broadcaster->getPusher()->authorizeChannel(
+            $channelName,
+            $validated['socket_id']
+        );
+
+        return response()->json(json_decode($signature, true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function roll(Game $game, GameDice $dice, Request $request): JsonResponse
+    {
+        $game = DB::transaction(function () use ($game, $dice, $request): Game {
             $game = Game::query()->lockForUpdate()->findOrFail($game->id);
+            $playerIndex = $this->authorizePlayer($game, $request);
             $this->ensureGameIsPlaying($game);
+            $this->ensurePlayerHasTurn($game, $playerIndex);
 
             $players = $game->players;
             $currentPlayerIndex = $game->current_player_index;
@@ -78,14 +233,18 @@ class GameController extends Controller
             return $game;
         });
 
-        return response()->json(['game' => $game]);
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game);
     }
 
-    public function hold(Game $game): JsonResponse
+    public function hold(Game $game, Request $request): JsonResponse
     {
-        $game = DB::transaction(function () use ($game) {
+        $game = DB::transaction(function () use ($game, $request): Game {
             $game = Game::query()->lockForUpdate()->findOrFail($game->id);
+            $playerIndex = $this->authorizePlayer($game, $request);
             $this->ensureGameIsPlaying($game);
+            $this->ensurePlayerHasTurn($game, $playerIndex);
 
             abort_if($game->turn_accumulated < 1, 422, 'No hay puntos del turno para guardar.');
 
@@ -108,12 +267,97 @@ class GameController extends Controller
             return $game;
         });
 
-        return response()->json(['game' => $game]);
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game);
+    }
+
+    private function authorizePlayer(Game $game, Request $request): int
+    {
+        $playerIndex = filter_var($request->header('X-Player-Index'), FILTER_VALIDATE_INT);
+        abort_unless(
+            is_int($playerIndex) && isset($game->players[$playerIndex]),
+            403,
+            'No tienes acceso a esta partida.'
+        );
+
+        $playerToken = $request->bearerToken();
+        $tokenHash = $game->players[$playerIndex]['token_hash'] ?? null;
+        abort_unless(
+            is_string($playerToken)
+                && is_string($tokenHash)
+                && hash_equals($tokenHash, hash('sha256', $playerToken)),
+            403,
+            'No tienes acceso a esta partida.'
+        );
+
+        return $playerIndex;
+    }
+
+    private function ensurePlayerHasTurn(Game $game, int $playerIndex): void
+    {
+        abort_if($game->current_player_index !== $playerIndex, 403, 'No es tu turno.');
+    }
+
+    private function gameResponse(
+        Game $game,
+        ?string $playerToken = null,
+        ?int $playerIndex = null,
+        int $status = 200
+    ): JsonResponse {
+        $gameData = $this->publicGameData($game);
+
+        $response = ['game' => $gameData];
+
+        if ($playerToken !== null) {
+            $response['player_token'] = $playerToken;
+            $response['player_index'] = $playerIndex;
+        }
+
+        return response()->json($response, $status);
+    }
+
+    private function publicGameData(Game $game): array
+    {
+        $gameData = $game->toArray();
+        $gameData['players'] = array_map(static function (array $player): array {
+            $player['joined'] = isset($player['token_hash']);
+            unset($player['token_hash']);
+
+            return $player;
+        }, $game->players);
+
+        return $gameData;
+    }
+
+    private function broadcastGameUpdate(Game $game): void
+    {
+        GameUpdated::dispatch($game->id, $this->publicGameData($game));
+    }
+
+    private function chatMessageData(ChatMessage $message): array
+    {
+        return [
+            'id' => $message->id,
+            'player_name' => $message->player_name,
+            'message' => $message->message,
+            'created_at' => $message->created_at->toISOString(),
+        ];
+    }
+
+    private function generateJoinCode(): string
+    {
+        do {
+            $joinCode = Str::upper(Str::random(8));
+        } while (Game::query()->where('join_code', $joinCode)->exists());
+
+        return $joinCode;
     }
 
     private function ensureGameIsPlaying(Game $game): void
     {
-        abort_if($game->status !== 'playing', 409, 'La partida ya ha terminado.');
+        abort_if($game->status === 'waiting', 409, 'La partida todavía está esperando jugadores.');
+        abort_if($game->status !== 'playing', 409, 'La partida ya terminó.');
     }
 
     private function nextPlayerIndex(Game $game): int

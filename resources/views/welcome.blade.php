@@ -6,6 +6,12 @@
         <title>El Ambicioso</title>
         <link rel="icon" type="image/png" href="{{ asset('images/ambicioso-logo.png') }}">
 
+        <script>
+            window.reverbConfig = @json([
+                'key' => config('broadcasting.connections.reverb.key'),
+                'wsPort' => app()->isLocal() ? config('reverb.servers.reverb.port') : request()->getPort(),
+            ]);
+        </script>
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.jsx'])
     </head>

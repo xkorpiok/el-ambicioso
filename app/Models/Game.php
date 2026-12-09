@@ -2,11 +2,18 @@
 
 namespace App\Models;
 
+use Database\Factories\GameFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Game extends Model
 {
+    /** @use HasFactory<GameFactory> */
+    use HasFactory;
+
     protected $fillable = [
+        'join_code',
         'target_score',
         'players',
         'current_player_index',
@@ -23,4 +30,9 @@ class Game extends Model
         'turn_accumulated' => 'integer',
         'last_roll' => 'integer',
     ];
+
+    public function chatMessages(): HasMany
+    {
+        return $this->hasMany(ChatMessage::class);
+    }
 }
