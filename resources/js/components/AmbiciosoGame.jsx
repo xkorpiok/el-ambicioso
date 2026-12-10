@@ -3,14 +3,160 @@ import GameChat from './GameChat';
 import { getJson, postJson } from '../api';
 const PLAYER_SESSION_KEY = 'ambicioso.player-session';
 const LOSS_MESSAGES = [
-    '¡Ajá, mi llave, {player}! Ese uno se llevó tus puntos de paseo.',
-    '¡Ave María, pues, {player}! Qué susto tan berraco; el dado te dejó viendo un chispero, parcero.',
-    '¡Eche, compae, {player}! Ese turno se fue y no dejó ni el vuelto.',
+    '¡Eche, qué sal tan brava tienes hoy!',
+    '¡Pailas, mi hermano, ahí no fue!',
+    '¡Qué visaje tan malo, te salaste!',
+    '¡Ay juemadre, se te volteó la arepa!',
+    '¡Pingo tiro tan malo, mano!',
+    '¡Te tocó chupar banca en esta ronda!',
+    '¡Ni con agua bendita se arregla ese dado!',
+    '¡Qué hueso de lanzamiento, mi llave!',
+    '¡Perdiste el año con ese tiro, sumercé!',
+    '¡Te fuiste en blanco, mi pez!',
+    '¡Qué embarrada, oís, estabas tan cerca!',
+    '¡Se te aguó la fiesta en este turno!',
+    '¡Ese dado te traicionó feo, compadre!',
+    '¡Mala leche, socio, será en la próxima!',
+    '¡Te quedaste viendo un chispero!',
+    '¡No pegás una ni por equivocación!',
+    '¡Qué pálida la que te acabas de pegar!',
+    '¡Te dieron sopa y seco en este turno!',
+    '¡Achachay, qué frío tienes en esa mano!',
+    '¡Se cayó el sistema en esa muñeca!',
+    '¡Paila, hermano, a llorar al mono de la pila!',
+    '¡Qué tiro tan chimbo, parcero!',
+    '¡Te fuiste de jeta con ese número!',
+    '¡Cule salazón la que te cargas!',
+    '¡Hoy no es tu día, mi chino!',
+    '¡Ese dado venía cuadrado pa\' perder!',
+    '¡Qué bajonazo, venías tan bien!',
+    '¡Te tocó mirar pa\'l techo esta vez!',
+    '¡Más salado que sobaco de marinero!',
+    '¡Se te chispoteó la jugada!',
+    '¡Qué pecao, mijo, casi pero no!',
+    '¡Pasaste con más pena que gloria!',
+    '¡Te dejaron viendo pa\'l páramo!',
+    '¡Qué tiro tan flojo, pariente!',
+    '¡Ahí quedó el que mucho sabía!',
+    '¡Se te quemó el pan en la puerta del horno!',
+    '¡Qué boleta de tiro, mi socio!',
+    '¡Te madrugaron y te quitaron el turno!',
+    '¡Ese dado no te quiere hoy, vale!',
+    '¡Blanqueado total en esta ronda!',
+    '¡Qué piedra, hermano, ese dado estaba mal puesto!',
+    '¡Te fuiste sin pena ni gloria!',
+    '¡Ay hombre, qué mala pata!',
+    '¡Toca que te hagas un baño de ruda!',
+    '¡Ni modo, sumercé, a aguantar!',
+    '¡Qué desastre de lanzamiento!',
+    '¡Te comieron el mandado en este turno!',
+    '¡Ese dado te dio la espalda!',
+    '¡Pailander, mi hermano, sigue intentando!',
+    '¡Se te cayó la estantería con ese tiro!',
+];
+const CONTINUE_MESSAGES = [
+    '¡Avemaría pues, qué mano tan caliente!',
+    '¡Qué tirote tan bárbaro, mi llave!',
+    '¡Uy, qué chimba de jugada, parcero!',
+    '¡Eche, ese dado tiene imán o qué!',
+    '¡A lo bien que la sacaste del estadio!',
+    '¡Qué berraquera de tiro, sumercé!',
+    '¡Esa sí fue una jugada de lujo, oís!',
+    '¡Coronaste ese turno como los grandes!',
+    '¡Juepucha, mano de santo pa\' los dados!',
+    '¡Qué calidad, mi pez, sigue así!',
+    '¡Ese dado te obedeció como perrito regañado!',
+    '¡Bárbaro, brother, puro talento!',
+    '¡Te fajaste con ese lanzamiento, hermano!',
+    '¡Qué belleza, ni mandado a hacer!',
+    '¡Así es que se juega, sin miedo al éxito!',
+    '¡De rechupete ese punto, compadre!',
+    '¡Le pegaste al perro con ese tiro!',
+    '¡Qué nivel, mi hermano, estás volando!',
+    '¡Tan de buenas que si te caes, caes parado!',
+    '¡Toma pa\' que lleves, pues!',
+    '¡Ese turno fue puro caviar!',
+    '¡Qué visaje de suerte te cargás hoy!',
+    '¡Te luciste como en feria de pueblo!',
+    '¡Cule tiro bacano, compa!',
+    '¡Hágale sin mente que va ganando!',
+    '¡Qué pulso tan fino, mi chino!',
+    '¡Ese dado cayó paradito donde era!',
+    '¡Qué elegancia la de Francia con ese tiro!',
+    '¡La rompiste toda en esta ronda!',
+    '¡Ay hombre, qué mano tan bendecida!',
+    '¡Eso es jugar con categoría, papá!',
+    '¡Qué nota de jugada, te pasaste!',
+    '¡Bien jugado, mijo, así me gusta!',
+    '¡Ese lanzamiento valió oro!',
+    '¡Estás on fire, mi socio!',
+    '¡Qué golpe de suerte tan sabroso!',
+    '¡Ni el mejor tahúr tira así!',
+    '¡Sumercé hoy vino fue a ganar!',
+    '¡Qué tino el tuyo, pariente!',
+    '¡A cobrar se dijo, que ese punto es tuyo!',
+    '¡Tremendo batacazo acabas de dar!',
+    '¡Juega bonito el pelao!',
+    '¡Puro flow en esa muñeca!',
+    '¡Te salió redondita la jugada!',
+    '¡Qué mano tan dulce para el azar!',
+    '¡Achachay, qué tiro tan bueno!',
+    '¡Eso, mi rey, demostrando quién manda!',
+    '¡Qué jugada tan bacana, mi hermano!',
+    '¡Limpio y sin despeinarte!',
+    '¡Seguí así que vas derecho pa\' la gloria!',
 ];
 const WIN_MESSAGES = [
-    '¡Ajá, mi llave, {player}! Te llevaste el premio completico: {prize}.',
-    '¡Qué verraquera, {player}! Te llevaste el premio completico, parcero: {prize}.',
-    '¡Eche, compae, {player}! Ese premio se fue contigo: {prize}.',
+    '¡Coronaste, papá! ¡Eres el rey de los dados!',
+    '¡Qué chimba de victoria, parcero, sos un duro!',
+    '¡La sacaste del estadio, campeón!',
+    '¡A lo bien que nadie te pudo parar hoy!',
+    '¡Victoria total, mi llave, a celebrar se dijo!',
+    '¡Qué berraquera de partida, sumercé es el mejor!',
+    '¡Les pasaste por encima a todos, oís!',
+    '¡Campeón de campeones, mano!',
+    '¡Hoy los dados tenían tu nombre escrito!',
+    '¡Barriste la mesa completa, mi hermano!',
+    '¡Qué nivel tan absurdo, ganaste sobrado!',
+    '¡Eche, nadie te llega ni a los talones!',
+    '¡Se acabó esta vaina, ya tenemos ganador!',
+    '¡La rompiste toda, mi socio, qué partida!',
+    '¡Te llevaste el botín completo, pariente!',
+    '¡Avemaría, qué repasada les pegaste!',
+    '¡Puro talento y cero suerte, qué crack!',
+    '¡El trono de los dados es tuyo!',
+    '¡Qué triunfo tan sabroso, compadre!',
+    '¡Jugaste como los dioses, hermano!',
+    '¡Apague y vámonos que ya ganó el patrón!',
+    '¡Nadie pudo con tu flow hoy, mi pez!',
+    '¡Qué cátedra de juego acabas de dar!',
+    '¡Invicto y sin despeinarte, qué crack!',
+    '¡Cule victoria tan bacana, mi llave!',
+    '¡Sumercé hoy dio fue clase magistral!',
+    '¡Te alzaste con la gloria, mijo!',
+    '¡Sopa y seco les diste a todos!',
+    '¡Qué mano tan prodigiosa, ganaste en buena lid!',
+    '¡Los dejaste viendo un chispero a todos!',
+    '¡El maestro de los dados ha hablado!',
+    '¡Victoria aplastante, mi hermano!',
+    '¡No dejaste ni las migajas en la mesa!',
+    '¡Qué espectáculo de partida, felicitaciones!',
+    '¡Te coronaste con broche de oro!',
+    '¡Hoy te levantaste con el pie derecho, vale!',
+    '¡Aplausos de pie para el nuevo campeón!',
+    '¡Nadie te quita esa corona hoy!',
+    '¡Dominaste la mesa de principio a fin!',
+    '¡Qué orgullo, hermano, ganaste como los grandes!',
+    '¡Se cerró el telón, tú eres el ganador!',
+    '¡Pura magia en esos dados, campeón!',
+    '¡Les diste una lección que no van a olvidar!',
+    '¡Qué triunfo tan elegante, sumercé!',
+    '¡En la cima del podio, como debe ser!',
+    '¡Te llevaste todos los aplausos y la victoria!',
+    '¡Imparable de principio a fin!',
+    '¡Qué partidazo te mandaste, crack!',
+    '¡Hoy nadie te hacía sombra en esta mesa!',
+    '¡Ganador indiscutible! ¡Que suene la música!',
 ];
 const CONFETTI_COLORS = ['#fbbf24', '#fb7185', '#34d399', '#60a5fa', '#f8fafc'];
 const copFormatter = new Intl.NumberFormat('es-CO', {
@@ -165,6 +311,7 @@ export default function AmbiciosoGame() {
                 }
 
                 if (response.turn_expired) {
+                    showAnnouncement('loss');
                     setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
                 }
 
@@ -217,11 +364,12 @@ export default function AmbiciosoGame() {
             const { game: updatedGame } = response;
             setGame(updatedGame);
             if (response.turn_expired) {
+                showAnnouncement('loss');
                 setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
                 return;
             }
             if (updatedGame.status === 'finished') {
-                showAnnouncement('win', updatedGame.winner, getTotalPot(updatedGame.players));
+                showAnnouncement('win');
             }
         } catch (requestError) {
             setError(requestError.message);
@@ -246,11 +394,14 @@ export default function AmbiciosoGame() {
             setGame(updatedGame.game);
 
             if (updatedGame.turn_expired) {
+                showAnnouncement('loss');
                 setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
             } else if (updatedGame.game.status === 'finished') {
-                showAnnouncement('win', updatedGame.game.winner, getTotalPot(updatedGame.game.players));
+                showAnnouncement('win');
             } else if (updatedGame.game.current_player_index !== previousPlayerIndex) {
-                showAnnouncement('loss', game.players[previousPlayerIndex].name);
+                showAnnouncement('loss');
+            } else {
+                showAnnouncement('continue');
             }
         } catch (requestError) {
             setError(requestError.message);
@@ -260,11 +411,13 @@ export default function AmbiciosoGame() {
         }
     }
 
-    function showAnnouncement(type, playerName, prize = 0) {
-        const messages = type === 'win' ? WIN_MESSAGES : LOSS_MESSAGES;
-        const message = randomMessage(messages)
-            .replace('{player}', playerName)
-            .replace('{prize}', formatCOP(prize));
+    function showAnnouncement(type) {
+        const messages = {
+            win: WIN_MESSAGES,
+            loss: LOSS_MESSAGES,
+            continue: CONTINUE_MESSAGES,
+        }[type];
+        const message = randomMessage(messages);
 
         setAnnouncementId((currentId) => currentId + 1);
         setAnnouncement({
@@ -594,12 +747,12 @@ export default function AmbiciosoGame() {
                         <section
                             key={announcement.id}
                             role="status"
-                            className={`game-announcement mt-6 rounded-3xl border p-6 text-center shadow-2xl backdrop-blur-md sm:p-8 ${announcement.type === 'win' ? 'border-amber-300/50 bg-amber-400/15' : 'border-rose-300/40 bg-slate-950/85'}`}
+                            className={`game-announcement mt-6 rounded-3xl border p-6 text-center shadow-2xl backdrop-blur-md sm:p-8 ${announcement.type === 'win' ? 'border-amber-300/50 bg-amber-400/15' : announcement.type === 'continue' ? 'border-emerald-300/40 bg-emerald-950/85' : 'border-rose-300/40 bg-slate-950/85'}`}
                         >
-                            <p className={`text-xs font-black uppercase tracking-[0.3em] sm:text-sm ${announcement.type === 'win' ? 'text-amber-200' : 'text-rose-200'}`}>
-                                {announcement.type === 'win' ? '¡Celebración!' : '¡Turno perdido!'}
+                            <p className={`text-xs font-black uppercase tracking-[0.3em] sm:text-sm ${announcement.type === 'win' ? 'text-amber-200' : announcement.type === 'continue' ? 'text-emerald-200' : 'text-rose-200'}`}>
+                                {announcement.type === 'win' ? '¡Celebración!' : announcement.type === 'continue' ? '¡Sigues en turno!' : '¡Turno perdido!'}
                             </p>
-                            <h2 className={`mt-3 text-2xl font-black leading-tight sm:text-4xl ${announcement.type === 'win' ? 'text-amber-100' : 'text-white'}`}>
+                            <h2 className={`mt-3 text-2xl font-black leading-tight sm:text-4xl ${announcement.type === 'win' ? 'text-amber-100' : announcement.type === 'continue' ? 'text-emerald-100' : 'text-white'}`}>
                                 {announcement.message}
                             </h2>
                         </section>
