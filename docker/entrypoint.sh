@@ -46,6 +46,7 @@ export REVERB_SERVER_PORT="${REVERB_SERVER_PORT:-8080}"
 mkdir -p "$(dirname "$DB_DATABASE")"
 touch "$DB_DATABASE"
 chown www-data:www-data "$DB_DATABASE"
+php artisan package:discover --ansi
 php artisan migrate --force
 
 exec supervisord -n -c /etc/supervisor/supervisord.conf

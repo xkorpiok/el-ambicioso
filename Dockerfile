@@ -68,8 +68,7 @@ RUN sed -ri 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-availabl
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /var/lib/ambicioso \
     && chown -R www-data:www-data storage bootstrap/cache /var/lib/ambicioso \
     && chmod -R ug+rwX storage bootstrap/cache /var/lib/ambicioso \
-    && chmod +x /usr/local/bin/ambicioso-entrypoint \
-    && php artisan package:discover --ansi
+    && chmod +x /usr/local/bin/ambicioso-entrypoint
 
 VOLUME ["/var/lib/ambicioso"]
 
