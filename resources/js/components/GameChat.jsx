@@ -105,10 +105,12 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
         refreshGame();
         refreshMessages();
         const fallbackInterval = window.setInterval(refreshGame, 15000);
+        const fallbackMessageInterval = window.setInterval(refreshMessages, 15000);
 
         return () => {
             isActive = false;
             window.clearInterval(fallbackInterval);
+            window.clearInterval(fallbackMessageInterval);
             connection.unbind('state_change', updateConnectionStatus);
             echo.leave(`games.${gameId}`);
             echo.disconnect();

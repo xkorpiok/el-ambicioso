@@ -144,6 +144,40 @@ class GameControllerTest extends TestCase
         $this->assertDatabaseCount('chat_messages', 0);
     }
 
+    public function test_open_room_lets_players_choose_their_own_names(): void
+    {
+        $created = $this->postJson('/api/games', [
+            'target_score' => 100,
+            'bet_per_player' => 5000,
+            'creator_name' => 'Henry',
+            'max_players' => 3,
+        ]);
+
+        $created->assertCreated()
+            ->assertJsonPath('game.status', 'waiting')
+            ->assertJsonPath('game.players.0.name', 'Henry')
+            ->assertJsonPath('game.players.1.name', null)
+            ->assertJsonPath('game.players.2.name', null)
+            ->assertJsonCount(3, 'game.players');
+
+        $joined = $this->postJson('/api/games/join', [
+            'join_code' => $created->json('game.join_code'),
+            'name' => 'María',
+        ]);
+
+        $joined->assertOk()
+            ->assertJsonPath('game.status', 'waiting')
+            ->assertJsonPath('game.players.1.name', 'María')
+            ->assertJsonPath('game.players.1.joined', true);
+
+        $this->postJson('/api/games/join', [
+            'join_code' => $created->json('game.join_code'),
+            'name' => 'Carlos',
+        ])->assertOk()
+            ->assertJsonPath('game.status', 'playing')
+            ->assertJsonPath('game.players.2.name', 'Carlos');
+    }
+
     public function test_store_assigns_the_fixed_bet_to_every_player(): void
     {
         $response = $this->postJson('/api/games', [

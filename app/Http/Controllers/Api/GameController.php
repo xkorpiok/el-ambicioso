@@ -31,19 +31,33 @@ class GameController extends Controller
         $validated = validator($input, [
             'target_score' => ['required', 'integer', 'min:10', 'max:1000'],
             'bet_per_player' => ['required', 'integer', 'min:1', 'max:1000000000'],
-            'players' => ['required', 'array', 'min:2', 'max:10'],
-            'players.*' => ['required', 'string', 'min:1', 'max:80', 'distinct:ignore_case'],
+            'creator_name' => ['sometimes', 'required', 'string', 'min:1', 'max:80'],
+            'max_players' => ['sometimes', 'required', 'integer', 'min:2', 'max:10'],
+            'players' => ['required_without:creator_name', 'array', 'min:2', 'max:10'],
+            'players.*' => ['required_with:players', 'string', 'min:1', 'max:80', 'distinct:ignore_case'],
         ])->validate();
 
-        $players = array_map(
-            static fn (string $name): array => [
-                'name' => $name,
+        if (isset($validated['creator_name'])) {
+            $maxPlayers = $validated['max_players'];
+            $players = array_fill(0, $maxPlayers, [
+                'name' => null,
                 'score' => 0,
                 'bet' => $validated['bet_per_player'],
                 'token_hash' => null,
-            ],
-            $validated['players']
-        );
+            ]);
+            $players[0]['name'] = trim($validated['creator_name']);
+        } else {
+            $players = array_map(
+                static fn (string $name): array => [
+                    'name' => $name,
+                    'score' => 0,
+                    'bet' => $validated['bet_per_player'],
+                    'token_hash' => null,
+                ],
+                $validated['players']
+            );
+        }
+
         $playerToken = Str::random(64);
         $players[0]['token_hash'] = hash('sha256', $playerToken);
 
@@ -89,18 +103,28 @@ class GameController extends Controller
             $playerIndex = null;
 
             foreach ($players as $index => $player) {
-                if (strcasecmp($player['name'], $validated['name']) !== 0) {
-                    continue;
+                if (! empty($player['name']) && strcasecmp($player['name'], $validated['name']) === 0) {
+                    abort_unless(! isset($player['token_hash']), 409, 'Ese jugador ya se unió a la partida.');
+                    $playerIndex = $index;
+                    break;
                 }
-
-                abort_if(isset($player['token_hash']), 409, 'Ese jugador ya se unió a la partida.');
-                $playerIndex = $index;
-                break;
             }
 
-            abort_if($playerIndex === null, 422, 'Ese nombre no está disponible en esta sala.');
+            if ($playerIndex === null) {
+                foreach ($players as $index => $player) {
+                    if (empty($player['name']) && ! isset($player['token_hash'])) {
+                        $playerIndex = $index;
+                        break;
+                    }
+                }
+
+                if ($playerIndex === null) {
+                    abort(422, 'Ese nombre no está disponible en esta sala.');
+                }
+            }
 
             $playerToken = Str::random(64);
+            $players[$playerIndex]['name'] = trim($validated['name']);
             $players[$playerIndex]['token_hash'] = hash('sha256', $playerToken);
             $game->players = $players;
 

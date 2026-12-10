@@ -72,6 +72,8 @@ export default function AmbiciosoGame() {
     const [joinMode, setJoinMode] = useState(() => new URLSearchParams(window.location.search).has('join'));
     const [joinCode, setJoinCode] = useState(() => new URLSearchParams(window.location.search).get('join') ?? '');
     const [joinName, setJoinName] = useState('');
+    const [creatorName, setCreatorName] = useState('');
+    const [maxPlayers, setMaxPlayers] = useState(2);
     const [loading, setLoading] = useState(false);
     const [isRolling, setIsRolling] = useState(false);
     const [error, setError] = useState('');
@@ -82,7 +84,7 @@ export default function AmbiciosoGame() {
     const currentPlayer = game?.players?.[game.current_player_index];
     const hasWinner = game?.status === 'finished';
     const isMyTurn = myPlayerIndex === game?.current_player_index;
-    const registrationPot = players.length * (Number(betPerPlayer) || 0);
+    const registrationPot = maxPlayers * (Number(betPerPlayer) || 0);
     const totalPot = game ? getTotalPot(game.players) : 0;
 
     useEffect(() => {
@@ -210,7 +212,8 @@ export default function AmbiciosoGame() {
         postJson('/games', {
             target_score: Number(targetScore),
             bet_per_player: Number(betPerPlayer),
-            players: players.map((name) => name.trim()),
+            creator_name: creatorName.trim(),
+            max_players: Number(maxPlayers),
         }).then((response) => {
             setGame(response.game);
             setPlayerToken(response.player_token);
@@ -316,11 +319,11 @@ export default function AmbiciosoGame() {
                                         maxLength="80"
                                         value={joinName}
                                         onChange={(event) => setJoinName(event.target.value)}
-                                        placeholder="Usa el nombre que te asignaron"
+                                        placeholder="Elige tu nombre"
                                         className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
                                     />
                                 </label>
-                                <p className="text-sm text-slate-400">Pide al creador el código y el nombre que registró para ti.</p>
+                                <p className="text-sm text-slate-400">Elige el nombre con el que aparecerás en la partida.</p>
                                 {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
                                 <button
                                     type="submit"
@@ -361,44 +364,31 @@ export default function AmbiciosoGame() {
                                     />
                                 </label>
 
-                                <div>
-                                    <div className="mb-3 flex items-center justify-between">
-                                        <span className="text-sm font-semibold text-slate-300">Jugadores ({players.length}/10)</span>
-                                        <button
-                                            type="button"
-                                            onClick={addPlayer}
-                                            disabled={players.length >= 10 || loading}
-                                            className="text-sm font-bold text-amber-400 transition hover:text-amber-300 disabled:opacity-40"
-                                        >
-                                            + Agregar jugador
-                                        </button>
-                                    </div>
-                                    <div className="space-y-3">
-                                        {players.map((name, index) => (
-                                            <div key={index} className="flex gap-2">
-                                                <input
-                                                    type="text"
-                                                    required
-                                                    maxLength="80"
-                                                    value={name}
-                                                    onChange={(event) => updatePlayer(index, event.target.value)}
-                                                    placeholder={index === 0 ? 'Tu nombre (jugador 1)' : `Nombre del jugador ${index + 1}`}
-                                                    aria-label={`Nombre del jugador ${index + 1}`}
-                                                    className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                                                />
-                                                <button
-                                                    type="button"
-                                                    onClick={() => removePlayer(index)}
-                                                    disabled={players.length <= 2 || loading}
-                                                    aria-label={`Eliminar jugador ${index + 1}`}
-                                                    className="rounded-xl border border-slate-700 px-3 text-slate-400 transition hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
-                                                >
-                                                    ×
-                                                </button>
-                                            </div>
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Tu nombre</span>
+                                    <input
+                                        type="text"
+                                        required
+                                        maxLength="80"
+                                        value={creatorName}
+                                        onChange={(event) => setCreatorName(event.target.value)}
+                                        placeholder="Ej. Henry"
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition placeholder:text-slate-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    />
+                                </label>
+
+                                <label className="block">
+                                    <span className="mb-2 block text-sm font-semibold text-slate-300">Número de jugadores</span>
+                                    <select
+                                        value={maxPlayers}
+                                        onChange={(event) => setMaxPlayers(Number(event.target.value))}
+                                        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                                    >
+                                        {Array.from({ length: 9 }, (_, index) => index + 2).map((count) => (
+                                            <option key={count} value={count}>{count} jugadores</option>
                                         ))}
-                                    </div>
-                                </div>
+                                    </select>
+                                </label>
 
                                 <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-4">
                                     <div>
@@ -442,7 +432,7 @@ export default function AmbiciosoGame() {
                 <section className="mx-auto w-full max-w-xl rounded-3xl border border-white/15 bg-slate-950/85 p-6 shadow-2xl backdrop-blur-md sm:p-10">
                     <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Sala de espera</p>
                     <h1 className="mt-2 text-4xl font-black tracking-tight">El Ambicioso</h1>
-                    <p className="mt-3 text-slate-300">Comparte el enlace o el código. Cada jugador debe unirse con el nombre que registraste.</p>
+                    <p className="mt-3 text-slate-300">Comparte el enlace o el código. Cada jugador elige su propio nombre al unirse.</p>
 
                     <div className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4">
                         <div>
@@ -462,9 +452,9 @@ export default function AmbiciosoGame() {
                         <h2 className="font-bold">Jugadores</h2>
                         {game.players.map((player, index) => (
                             <div key={`${player.name}-${index}`} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-4 py-3">
-                                <span className="font-semibold">{player.name}{index === myPlayerIndex ? ' (tú)' : ''}</span>
+                                <span className="font-semibold">{player.name ?? `Jugador ${index + 1}`}{index === myPlayerIndex ? ' (tú)' : ''}</span>
                                 <span className={`text-sm ${player.joined ? 'text-emerald-300' : 'text-slate-400'}`}>
-                                    {player.joined ? 'Unido' : 'Esperando'}
+                                    {player.joined ? 'Unido' : 'Espacio libre'}
                                 </span>
                             </div>
                         ))}
