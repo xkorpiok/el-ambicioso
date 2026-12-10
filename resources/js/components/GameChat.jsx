@@ -5,13 +5,13 @@ import { getJson, postJson } from '../api';
 
 window.Pusher = Pusher;
 
-export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdate }) {
+export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdate, className = '' }) {
     const [messages, setMessages] = useState([]);
     const [draft, setDraft] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [error, setError] = useState('');
     const [connectionStatus, setConnectionStatus] = useState('connecting');
-    const latestMessageRef = useRef(null);
+    const messagesContainerRef = useRef(null);
 
     useEffect(() => {
         let isActive = true;
@@ -118,7 +118,14 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
     }, [gameId, onGameUpdate, playerIndex, playerToken]);
 
     useEffect(() => {
-        latestMessageRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const messagesContainer = messagesContainerRef.current;
+
+        if (messagesContainer) {
+            messagesContainer.scrollTo({
+                top: messagesContainer.scrollHeight,
+                behavior: 'smooth',
+            });
+        }
     }, [messages]);
 
     async function sendMessage(event) {
@@ -155,7 +162,7 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
     }
 
     return (
-        <section className="mt-6 rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+        <section className={`mt-6 min-w-0 rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6 ${className}`}>
             <header className="mb-4 flex items-center justify-between gap-3">
                 <h2 className="text-xl font-black">Chat de la sala</h2>
                 <span className={`text-xs font-semibold ${connectionStatus === 'connected' ? 'text-emerald-300' : 'text-amber-300'}`}>
@@ -163,7 +170,7 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
                 </span>
             </header>
 
-            <div className="max-h-64 space-y-3 overflow-y-auto rounded-2xl bg-slate-950/70 p-4" aria-live="polite">
+            <div ref={messagesContainerRef} className="max-h-64 space-y-3 overflow-y-auto rounded-2xl bg-slate-950/70 p-4" aria-live="polite">
                 {messages.length === 0 ? (
                     <p className="text-sm text-slate-400">Aún no hay mensajes. ¡Saluda a tu sala!</p>
                 ) : (
@@ -174,7 +181,6 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
                         </article>
                     ))
                 )}
-                <div ref={latestMessageRef} />
             </div>
 
             {error && <p role="alert" className="mt-3 text-sm text-rose-300">{error}</p>}

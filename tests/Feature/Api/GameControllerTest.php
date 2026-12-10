@@ -224,6 +224,7 @@ class GameControllerTest extends TestCase
             ->assertJsonPath('game.status', 'playing')
             ->assertJsonPath('game.players.1.joined', true)
             ->assertJsonPath('player_index', 1);
+        $this->assertNotNull(Game::findOrFail($gameId)->turn_started_at);
         $this->assertArrayNotHasKey('token_hash', $response->json('game.players.1'));
         $this->assertIsString($response->json('player_token'));
         $this->assertSame('playing', Game::findOrFail($gameId)->status);
@@ -340,6 +341,97 @@ class GameControllerTest extends TestCase
 
         $this->assertSame(6, $game->fresh()->turn_accumulated);
         $this->assertSame(0, $game->fresh()->players[1]['score']);
+    }
+
+    public function test_show_advances_the_turn_after_fifteen_seconds_without_a_roll(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $game = Game::factory()->create([
+            'turn_accumulated' => 6,
+            'turn_started_at' => now()->subSeconds(15),
+        ]);
+        $this->authenticatePlayer($game);
+        Event::fake([GameUpdated::class]);
+
+        $this->getJson("/api/games/{$game->id}")
+            ->assertOk()
+            ->assertJsonPath('game.current_player_index', 1)
+            ->assertJsonPath('game.turn_accumulated', 0)
+            ->assertJsonPath('turn_expired', true);
+
+        $this->assertSame(1, $game->fresh()->current_player_index);
+        $this->assertSame(0, $game->fresh()->turn_accumulated);
+        $this->assertSame(now()->toDateTimeString(), $game->fresh()->turn_started_at->toDateTimeString());
+        Event::assertDispatched(GameUpdated::class);
+    }
+
+    public function test_turn_does_not_expire_before_fifteen_seconds(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $game = Game::factory()->create([
+            'turn_accumulated' => 6,
+            'turn_started_at' => now()->subSeconds(14),
+        ]);
+        $this->authenticatePlayer($game);
+
+        $this->getJson("/api/games/{$game->id}")
+            ->assertOk()
+            ->assertJsonPath('game.current_player_index', 0)
+            ->assertJsonPath('game.turn_accumulated', 6);
+    }
+
+    public function test_late_roll_advances_the_turn_without_rolling_the_dice(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $game = Game::factory()->create([
+            'turn_started_at' => now()->subSeconds(16),
+        ]);
+        $this->authenticatePlayer($game);
+        $this->mock(GameDice::class, function (MockInterface $mock): void {
+            $mock->shouldNotReceive('roll');
+        });
+
+        $this->postJson("/api/games/{$game->id}/roll")
+            ->assertOk()
+            ->assertJsonPath('turn_expired', true)
+            ->assertJsonPath('game.current_player_index', 1)
+            ->assertJsonPath('game.last_roll', null);
+
+        $this->assertNull($game->fresh()->last_roll);
+        $this->assertSame(1, $game->fresh()->current_player_index);
+    }
+
+    public function test_a_successful_roll_does_not_restart_the_turn_timer(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $turnStartedAt = now()->subSeconds(5);
+        $game = Game::factory()->create(['turn_started_at' => $turnStartedAt]);
+        $this->authenticatePlayer($game);
+        $this->mock(GameDice::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('roll')->once()->andReturn(3);
+        });
+
+        $this->postJson("/api/games/{$game->id}/roll")->assertOk();
+
+        $this->assertSame($turnStartedAt->toDateTimeString(), $game->fresh()->turn_started_at->toDateTimeString());
+    }
+
+    public function test_holding_points_starts_a_fresh_timer_for_the_next_player(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $game = Game::factory()->create([
+            'turn_accumulated' => 6,
+            'turn_started_at' => now()->subSeconds(10),
+        ]);
+        $this->authenticatePlayer($game);
+
+        $this->postJson("/api/games/{$game->id}/hold")
+            ->assertOk()
+            ->assertJsonPath('game.current_player_index', 1);
+
+        $updatedGame = $game->fresh();
+        $this->assertSame(now()->toDateTimeString(), $updatedGame->turn_started_at->toDateTimeString());
+        $this->assertSame(6, $updatedGame->players[0]['score']);
     }
 
     public function test_store_rejects_a_zero_bet_and_does_not_create_a_game(): void

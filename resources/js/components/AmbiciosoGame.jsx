@@ -80,12 +80,19 @@ export default function AmbiciosoGame() {
     const [announcement, setAnnouncement] = useState(null);
     const [announcementId, setAnnouncementId] = useState(0);
     const [copied, setCopied] = useState(false);
+    const [clockNow, setClockNow] = useState(Date.now());
 
     const currentPlayer = game?.players?.[game.current_player_index];
     const hasWinner = game?.status === 'finished';
     const isMyTurn = myPlayerIndex === game?.current_player_index;
     const registrationPot = maxPlayers * (Number(betPerPlayer) || 0);
     const totalPot = game ? getTotalPot(game.players) : 0;
+    const turnDeadline = game?.turn_started_at
+        ? Date.parse(game.turn_started_at) + 15000
+        : null;
+    const turnSecondsRemaining = turnDeadline
+        ? Math.max(0, Math.ceil((turnDeadline - clockNow) / 1000))
+        : 15;
 
     useEffect(() => {
         let isActive = true;
@@ -130,6 +137,61 @@ export default function AmbiciosoGame() {
         };
     }, []);
 
+    useEffect(() => {
+        if (game?.status !== 'playing') {
+            return undefined;
+        }
+
+        const interval = window.setInterval(() => setClockNow(Date.now()), 1000);
+
+        return () => window.clearInterval(interval);
+    }, [game?.status, game?.turn_started_at]);
+
+    useEffect(() => {
+        if (game?.status !== 'playing' || !game.turn_started_at || !playerToken) {
+            return undefined;
+        }
+
+        let isActive = true;
+        let timeoutId;
+
+        async function refreshExpiredTurn() {
+            try {
+                const response = await getJson(`/games/${game.id}`, playerToken, myPlayerIndex);
+
+                if (!isActive) {
+                    return;
+                }
+
+                if (response.turn_expired) {
+                    setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
+                }
+
+                setGame(response.game);
+
+                if (
+                    response.game.status === 'playing'
+                    && response.game.turn_started_at === game.turn_started_at
+                ) {
+                    timeoutId = window.setTimeout(refreshExpiredTurn, 1000);
+                }
+            } catch (requestError) {
+                if (isActive) {
+                    setError(requestError.message);
+                    timeoutId = window.setTimeout(refreshExpiredTurn, 1000);
+                }
+            }
+        }
+
+        const deadline = Date.parse(game.turn_started_at) + 15000;
+        timeoutId = window.setTimeout(refreshExpiredTurn, Math.max(0, deadline - Date.now()));
+
+        return () => {
+            isActive = false;
+            window.clearTimeout(timeoutId);
+        };
+    }, [game?.id, game?.status, game?.turn_started_at, myPlayerIndex, playerToken]);
+
     function updatePlayer(index, name) {
         setPlayers((current) => current.map((player, i) => (i === index ? name : player)));
     }
@@ -150,8 +212,13 @@ export default function AmbiciosoGame() {
         setAnnouncement(null);
 
         try {
-            const { game: updatedGame } = await action();
+            const response = await action();
+            const { game: updatedGame } = response;
             setGame(updatedGame);
+            if (response.turn_expired) {
+                setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
+                return;
+            }
             if (updatedGame.status === 'finished') {
                 showAnnouncement('win', updatedGame.winner, getTotalPot(updatedGame.players));
             }
@@ -177,7 +244,9 @@ export default function AmbiciosoGame() {
             ]);
             setGame(updatedGame.game);
 
-            if (updatedGame.game.status === 'finished') {
+            if (updatedGame.turn_expired) {
+                setError('Se agotó el tiempo del turno; pasó al siguiente jugador.');
+            } else if (updatedGame.game.status === 'finished') {
                 showAnnouncement('win', updatedGame.game.winner, getTotalPot(updatedGame.game.players));
             } else if (updatedGame.game.current_player_index !== previousPlayerIndex) {
                 showAnnouncement('loss', game.players[previousPlayerIndex].name);
@@ -479,28 +548,45 @@ export default function AmbiciosoGame() {
     return (
         <main className="game-screen flex min-h-screen flex-col px-4 py-8 text-slate-100 sm:py-12">
             {hasWinner && <VictoryEffects />}
-            <section className="mx-auto max-w-5xl">
-                <header className="flex flex-wrap items-end justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <img
-                            src="/images/ambicioso-logo.png"
-                            alt="Logo de El Ambicioso"
-                            className="h-14 w-14 shrink-0 object-contain"
-                        />
-                        <div>
-                            <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Sala {game.join_code}</p>
-                            <h1 className="mt-1 text-4xl font-black tracking-tight">El Ambicioso</h1>
+            <section className="mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(18rem,0.8fr)_minmax(0,2fr)]">
+                <GameChat
+                    gameId={game.id}
+                    playerToken={playerToken}
+                    playerIndex={myPlayerIndex}
+                    onGameUpdate={setGame}
+                    className="order-2 lg:sticky lg:top-6 lg:order-1 lg:mt-0"
+                />
+
+                <div className="order-1 min-w-0 lg:order-2">
+                    <header className="flex flex-wrap items-end justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <img
+                                src="/images/ambicioso-logo.png"
+                                alt="Logo de El Ambicioso"
+                                className="h-14 w-14 shrink-0 object-contain"
+                            />
+                            <div>
+                                <p className="text-sm font-bold uppercase tracking-[0.3em] text-amber-400">Sala {game.join_code}</p>
+                                <h1 className="mt-1 text-4xl font-black tracking-tight">El Ambicioso</h1>
+                            </div>
                         </div>
-                    </div>
-                    <div className="rounded-2xl border border-slate-800 bg-slate-900 px-5 py-3 text-right">
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Meta</p>
-                        <p className="text-2xl font-black text-amber-400">{game.target_score}</p>
-                    </div>
-                    <div className="rounded-2xl border border-amber-400/30 bg-slate-900 px-5 py-3 text-right">
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Premio total</p>
-                        <p className="text-xl font-black text-amber-300">{formatCOP(totalPot)}</p>
-                    </div>
-                </header>
+                        <div className="rounded-2xl border border-slate-800 bg-slate-900 px-5 py-3 text-right">
+                            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Meta</p>
+                            <p className="text-2xl font-black text-amber-400">{game.target_score}</p>
+                        </div>
+                        <div className="rounded-2xl border border-amber-400/30 bg-slate-900 px-5 py-3 text-right">
+                            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Premio total</p>
+                            <p className="text-xl font-black text-amber-300">{formatCOP(totalPot)}</p>
+                        </div>
+                        {!hasWinner && (
+                            <div className={`rounded-2xl border px-5 py-3 text-right ${turnSecondsRemaining <= 5 ? 'border-rose-400/40 bg-rose-500/10' : 'border-slate-800 bg-slate-900'}`}>
+                                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Tiempo de turno</p>
+                                <p className={`text-xl font-black ${turnSecondsRemaining <= 5 ? 'text-rose-300' : 'text-amber-400'}`}>
+                                    {turnSecondsRemaining} s
+                                </p>
+                            </div>
+                        )}
+                    </header>
 
                 {hasWinner ? (
                     <div className="mt-8 rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-400/20 to-slate-900 p-8 text-center sm:p-12">
@@ -599,13 +685,6 @@ export default function AmbiciosoGame() {
                     </div>
                 )}
 
-                <GameChat
-                    gameId={game.id}
-                    playerToken={playerToken}
-                    playerIndex={myPlayerIndex}
-                    onGameUpdate={setGame}
-                />
-
                 {announcement && (
                     <section
                         key={announcement.id}
@@ -620,6 +699,7 @@ export default function AmbiciosoGame() {
                         </h2>
                     </section>
                 )}
+                </div>
             </section>
             <GameFooter />
         </main>

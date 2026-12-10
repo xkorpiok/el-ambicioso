@@ -17,6 +17,8 @@ use Illuminate\Support\Str;
 
 class GameController extends Controller
 {
+    private const TURN_DURATION_SECONDS = 15;
+
     public function store(Request $request): JsonResponse
     {
         $input = $request->all();
@@ -137,6 +139,7 @@ class GameController extends Controller
             }
 
             $game->status = 'playing';
+            $game->turn_started_at = now();
             $game->save();
 
             return [$game, $playerToken, $playerIndex];
@@ -149,9 +152,18 @@ class GameController extends Controller
 
     public function show(Game $game, Request $request): JsonResponse
     {
-        $this->authorizePlayer($game, $request);
+        [$game, $turnExpired] = DB::transaction(function () use ($game, $request): array {
+            $game = Game::query()->lockForUpdate()->findOrFail($game->id);
+            $this->authorizePlayer($game, $request);
 
-        return $this->gameResponse($game);
+            return [$game, $this->advanceTurnIfExpired($game)];
+        });
+
+        if ($turnExpired) {
+            $this->broadcastGameUpdate($game);
+        }
+
+        return $this->gameResponse($game, turnExpired: $turnExpired);
     }
 
     public function messages(Game $game, Request $request): JsonResponse
@@ -226,10 +238,15 @@ class GameController extends Controller
 
     public function roll(Game $game, GameDice $dice, Request $request): JsonResponse
     {
-        $game = DB::transaction(function () use ($game, $dice, $request): Game {
+        [$game, $turnExpired] = DB::transaction(function () use ($game, $dice, $request): array {
             $game = Game::query()->lockForUpdate()->findOrFail($game->id);
             $playerIndex = $this->authorizePlayer($game, $request);
             $this->ensureGameIsPlaying($game);
+
+            if ($this->advanceTurnIfExpired($game)) {
+                return [$game, true];
+            }
+
             $this->ensurePlayerHasTurn($game, $playerIndex);
 
             $players = $game->players;
@@ -245,29 +262,36 @@ class GameController extends Controller
                 $game->turn_accumulated = 0;
                 $game->status = 'finished';
                 $game->winner = $players[$currentPlayerIndex]['name'];
+                $game->turn_started_at = null;
             } elseif ($roll === 1 || $roll > $pointsNeeded) {
                 $game->turn_accumulated = 0;
                 $game->current_player_index = $this->nextPlayerIndex($game);
+                $game->turn_started_at = now();
             } else {
                 $game->turn_accumulated += $roll;
             }
 
             $game->save();
 
-            return $game;
+            return [$game, false];
         });
 
         $this->broadcastGameUpdate($game);
 
-        return $this->gameResponse($game);
+        return $this->gameResponse($game, turnExpired: $turnExpired);
     }
 
     public function hold(Game $game, Request $request): JsonResponse
     {
-        $game = DB::transaction(function () use ($game, $request): Game {
+        [$game, $turnExpired] = DB::transaction(function () use ($game, $request): array {
             $game = Game::query()->lockForUpdate()->findOrFail($game->id);
             $playerIndex = $this->authorizePlayer($game, $request);
             $this->ensureGameIsPlaying($game);
+
+            if ($this->advanceTurnIfExpired($game)) {
+                return [$game, true];
+            }
+
             $this->ensurePlayerHasTurn($game, $playerIndex);
 
             abort_if($game->turn_accumulated < 1, 422, 'No hay puntos del turno para guardar.');
@@ -282,18 +306,20 @@ class GameController extends Controller
             if ($players[$currentPlayerIndex]['score'] >= $game->target_score) {
                 $game->status = 'finished';
                 $game->winner = $players[$currentPlayerIndex]['name'];
+                $game->turn_started_at = null;
             } else {
                 $game->current_player_index = $this->nextPlayerIndex($game);
+                $game->turn_started_at = now();
             }
 
             $game->save();
 
-            return $game;
+            return [$game, false];
         });
 
         $this->broadcastGameUpdate($game);
 
-        return $this->gameResponse($game);
+        return $this->gameResponse($game, turnExpired: $turnExpired);
     }
 
     private function authorizePlayer(Game $game, Request $request): int
@@ -327,7 +353,8 @@ class GameController extends Controller
         Game $game,
         ?string $playerToken = null,
         ?int $playerIndex = null,
-        int $status = 200
+        int $status = 200,
+        bool $turnExpired = false
     ): JsonResponse {
         $gameData = $this->publicGameData($game);
 
@@ -336,6 +363,10 @@ class GameController extends Controller
         if ($playerToken !== null) {
             $response['player_token'] = $playerToken;
             $response['player_index'] = $playerIndex;
+        }
+
+        if ($turnExpired) {
+            $response['turn_expired'] = true;
         }
 
         return response()->json($response, $status);
@@ -382,6 +413,31 @@ class GameController extends Controller
     {
         abort_if($game->status === 'waiting', 409, 'La partida todavía está esperando jugadores.');
         abort_if($game->status !== 'playing', 409, 'La partida ya terminó.');
+    }
+
+    private function advanceTurnIfExpired(Game $game): bool
+    {
+        if ($game->status !== 'playing') {
+            return false;
+        }
+
+        if ($game->turn_started_at === null) {
+            $game->turn_started_at = now();
+            $game->save();
+
+            return false;
+        }
+
+        if ($game->turn_started_at->greaterThan(now()->subSeconds(self::TURN_DURATION_SECONDS))) {
+            return false;
+        }
+
+        $game->turn_accumulated = 0;
+        $game->current_player_index = $this->nextPlayerIndex($game);
+        $game->turn_started_at = now();
+        $game->save();
+
+        return true;
     }
 
     private function nextPlayerIndex(Game $game): int

@@ -18,6 +18,7 @@ class Game extends Model
         'players',
         'current_player_index',
         'turn_accumulated',
+        'turn_started_at',
         'last_roll',
         'status',
         'winner',
@@ -28,6 +29,7 @@ class Game extends Model
         'players' => 'array',
         'current_player_index' => 'integer',
         'turn_accumulated' => 'integer',
+        'turn_started_at' => 'datetime',
         'last_roll' => 'integer',
     ];
 
