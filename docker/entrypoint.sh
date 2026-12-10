@@ -7,8 +7,7 @@ generate_secret() {
 
 if [ -z "${APP_KEY:-}" ]; then
     if [ ! -s /var/lib/ambicioso/app.key ]; then
-        umask 077
-        php artisan key:generate --show --no-ansi > /var/lib/ambicioso/app.key
+        (umask 077; php artisan key:generate --show --no-ansi > /var/lib/ambicioso/app.key)
     fi
 
     APP_KEY="$(cat /var/lib/ambicioso/app.key)"
@@ -17,8 +16,7 @@ fi
 
 if [ -z "${REVERB_APP_KEY:-}" ]; then
     if [ ! -s /var/lib/ambicioso/reverb-app-key ]; then
-        umask 077
-        generate_secret > /var/lib/ambicioso/reverb-app-key
+        (umask 077; generate_secret > /var/lib/ambicioso/reverb-app-key)
     fi
 
     REVERB_APP_KEY="$(cat /var/lib/ambicioso/reverb-app-key)"
@@ -26,8 +24,7 @@ fi
 
 if [ -z "${REVERB_APP_SECRET:-}" ]; then
     if [ ! -s /var/lib/ambicioso/reverb-app-secret ]; then
-        umask 077
-        generate_secret > /var/lib/ambicioso/reverb-app-secret
+        (umask 077; generate_secret > /var/lib/ambicioso/reverb-app-secret)
     fi
 
     REVERB_APP_SECRET="$(cat /var/lib/ambicioso/reverb-app-secret)"
@@ -47,6 +44,8 @@ mkdir -p "$(dirname "$DB_DATABASE")"
 touch "$DB_DATABASE"
 chown www-data:www-data "$DB_DATABASE"
 php artisan package:discover --ansi
+chown -R www-data:www-data bootstrap/cache
+chmod -R ug+rwX bootstrap/cache
 php artisan migrate --force
 
 exec supervisord -n -c /etc/supervisor/supervisord.conf
