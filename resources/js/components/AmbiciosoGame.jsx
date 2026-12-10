@@ -582,13 +582,29 @@ export default function AmbiciosoGame() {
         <main className="game-screen flex min-h-screen flex-col px-4 py-8 text-slate-100 sm:py-12">
             {hasWinner && <VictoryEffects />}
             <section className="mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(18rem,0.8fr)_minmax(0,2fr)]">
-                <GameChat
-                    gameId={game.id}
-                    playerToken={playerToken}
-                    playerIndex={myPlayerIndex}
-                    onGameUpdate={setGame}
-                    className="order-2 lg:sticky lg:top-6 lg:order-1 lg:mt-0"
-                />
+                <div className="order-2 min-w-0 lg:order-1">
+                    <GameChat
+                        gameId={game.id}
+                        playerToken={playerToken}
+                        playerIndex={myPlayerIndex}
+                        onGameUpdate={setGame}
+                        className="lg:sticky lg:top-6 lg:mt-0"
+                    />
+                    {announcement && (
+                        <section
+                            key={announcement.id}
+                            role="status"
+                            className={`game-announcement mt-6 rounded-3xl border p-6 text-center shadow-2xl backdrop-blur-md sm:p-8 ${announcement.type === 'win' ? 'border-amber-300/50 bg-amber-400/15' : 'border-rose-300/40 bg-slate-950/85'}`}
+                        >
+                            <p className={`text-xs font-black uppercase tracking-[0.3em] sm:text-sm ${announcement.type === 'win' ? 'text-amber-200' : 'text-rose-200'}`}>
+                                {announcement.type === 'win' ? '¡Celebración!' : '¡Turno perdido!'}
+                            </p>
+                            <h2 className={`mt-3 text-2xl font-black leading-tight sm:text-4xl ${announcement.type === 'win' ? 'text-amber-100' : 'text-white'}`}>
+                                {announcement.message}
+                            </h2>
+                        </section>
+                    )}
+                </div>
 
                 <div className="order-1 min-w-0 lg:order-2">
                     <header className="flex flex-wrap items-end justify-between gap-4">
@@ -718,20 +734,6 @@ export default function AmbiciosoGame() {
                     </div>
                 )}
 
-                {announcement && (
-                    <section
-                        key={announcement.id}
-                        role="status"
-                        className={`game-announcement mt-6 rounded-3xl border p-6 text-center shadow-2xl backdrop-blur-md sm:p-8 ${announcement.type === 'win' ? 'border-amber-300/50 bg-amber-400/15' : 'border-rose-300/40 bg-slate-950/85'}`}
-                    >
-                        <p className={`text-xs font-black uppercase tracking-[0.3em] sm:text-sm ${announcement.type === 'win' ? 'text-amber-200' : 'text-rose-200'}`}>
-                            {announcement.type === 'win' ? '¡Celebración!' : '¡Turno perdido!'}
-                        </p>
-                        <h2 className={`mt-3 text-2xl font-black leading-tight sm:text-4xl ${announcement.type === 'win' ? 'text-amber-100' : 'text-white'}`}>
-                            {announcement.message}
-                        </h2>
-                    </section>
-                )}
                 </div>
             </section>
             <GameFooter />

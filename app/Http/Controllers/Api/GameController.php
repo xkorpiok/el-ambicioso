@@ -338,6 +338,7 @@ class GameController extends Controller
                 $game->turn_started_at = now();
             } else {
                 $game->turn_accumulated += $roll;
+                $game->turn_started_at = now();
             }
 
             $game->save();

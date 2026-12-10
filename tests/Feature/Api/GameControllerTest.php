@@ -492,7 +492,7 @@ class GameControllerTest extends TestCase
         $this->assertSame(1, $game->fresh()->current_player_index);
     }
 
-    public function test_a_successful_roll_does_not_restart_the_turn_timer(): void
+    public function test_a_successful_roll_restarts_the_turn_timer(): void
     {
         $this->travelTo(now()->startOfSecond());
         $turnStartedAt = now()->subSeconds(5);
@@ -504,7 +504,7 @@ class GameControllerTest extends TestCase
 
         $this->postJson("/api/games/{$game->id}/roll")->assertOk();
 
-        $this->assertSame($turnStartedAt->toDateTimeString(), $game->fresh()->turn_started_at->toDateTimeString());
+        $this->assertSame(now()->toDateTimeString(), $game->fresh()->turn_started_at->toDateTimeString());
     }
 
     public function test_holding_points_starts_a_fresh_timer_for_the_next_player(): void
