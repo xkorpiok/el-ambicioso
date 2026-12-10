@@ -15,6 +15,7 @@ async function requestJson(path, method, body, playerToken, playerIndex) {
     const response = await fetch(`${API_URL}/api${path}`, {
         method,
         headers,
+        cache: 'no-store',
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 

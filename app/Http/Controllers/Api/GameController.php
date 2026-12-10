@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
 
 class GameController extends Controller
 {
-    private const TURN_DURATION_SECONDS = 15;
+    private const TURN_DURATION_SECONDS = 20;
 
     public function store(Request $request): JsonResponse
     {
@@ -148,6 +148,75 @@ class GameController extends Controller
         $this->broadcastGameUpdate($game);
 
         return $this->gameResponse($game, $playerToken, $playerIndex);
+    }
+
+    public function addPlayerSlot(Game $game, Request $request): JsonResponse
+    {
+        $game = DB::transaction(function () use ($game, $request): Game {
+            $game = Game::query()->lockForUpdate()->findOrFail($game->id);
+            $this->authorizeRoomCreator($game, $request);
+            abort_if($game->status !== 'waiting', 409, 'La partida ya inició o terminó.');
+            abort_if(count($game->players) >= 10, 409, 'La sala ya tiene el máximo de jugadores.');
+
+            $players = $game->players;
+            $players[] = [
+                'name' => null,
+                'score' => 0,
+                'bet' => $players[0]['bet'],
+                'token_hash' => null,
+            ];
+            $game->players = $players;
+            $game->save();
+
+            return $game;
+        });
+
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game);
+    }
+
+    public function start(Game $game, Request $request): JsonResponse
+    {
+        $game = DB::transaction(function () use ($game, $request): Game {
+            $game = Game::query()->lockForUpdate()->findOrFail($game->id);
+            $this->authorizeRoomCreator($game, $request);
+            abort_if($game->status !== 'waiting', 409, 'La partida ya inició o terminó.');
+
+            $players = $game->players;
+
+            while (
+                $players !== []
+                && empty($players[array_key_last($players)]['name'])
+                && ! isset($players[array_key_last($players)]['token_hash'])
+            ) {
+                array_pop($players);
+            }
+
+            $joinedPlayers = array_filter(
+                $players,
+                static fn (array $player): bool => isset($player['token_hash'])
+            );
+            abort_if(count($joinedPlayers) < 2, 422, 'Se necesitan al menos dos jugadores unidos para iniciar.');
+            abort_if(
+                count($joinedPlayers) !== count($players),
+                409,
+                'Hay jugadores reservados que todavía no se han unido.'
+            );
+
+            $game->players = $players;
+            $game->current_player_index = 0;
+            $game->turn_accumulated = 0;
+            $game->turn_started_at = now();
+            $game->status = 'playing';
+            $game->save();
+
+            return $game;
+        });
+
+        $this->broadcastGameUpdate($game);
+
+        return $this->gameResponse($game);
     }
 
     public function show(Game $game, Request $request): JsonResponse
@@ -347,6 +416,15 @@ class GameController extends Controller
     private function ensurePlayerHasTurn(Game $game, int $playerIndex): void
     {
         abort_if($game->current_player_index !== $playerIndex, 403, 'No es tu turno.');
+    }
+
+    private function authorizeRoomCreator(Game $game, Request $request): void
+    {
+        abort_unless(
+            $this->authorizePlayer($game, $request) === 0,
+            403,
+            'Solo el creador de la sala puede realizar esta acción.'
+        );
     }
 
     private function gameResponse(

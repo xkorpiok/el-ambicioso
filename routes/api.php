@@ -5,6 +5,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/games/join', [GameController::class, 'join']);
 Route::post('/games', [GameController::class, 'store']);
+Route::post('/games/{game}/players', [GameController::class, 'addPlayerSlot']);
+Route::post('/games/{game}/start', [GameController::class, 'start']);
 Route::get('/games/{game}', [GameController::class, 'show']);
 Route::get('/games/{game}/messages', [GameController::class, 'messages']);
 Route::post('/games/{game}/messages', [GameController::class, 'sendMessage'])->middleware('throttle:30,1');

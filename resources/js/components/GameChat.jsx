@@ -16,6 +16,8 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
     useEffect(() => {
         let isActive = true;
         let isRefreshing = false;
+        let isRefreshingMessages = false;
+        let isRealtimeActive = false;
         const reverbConfig = window.reverbConfig;
         const echo = new Echo({
             broadcaster: 'reverb',
@@ -57,6 +59,12 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
         }
 
         async function refreshMessages() {
+            if (isRefreshingMessages) {
+                return;
+            }
+
+            isRefreshingMessages = true;
+
             try {
                 const response = await getJson(`/games/${gameId}/messages`, playerToken, playerIndex);
 
@@ -67,10 +75,25 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
                 if (isActive) {
                     setError(requestError.message);
                 }
+            } finally {
+                isRefreshingMessages = false;
             }
         }
 
         const channel = echo.private(`games.${gameId}`);
+        channel.subscribed(() => {
+            if (isActive) {
+                isRealtimeActive = true;
+                setConnectionStatus('connected');
+                refreshMessages();
+            }
+        });
+        channel.error(() => {
+            if (isActive) {
+                isRealtimeActive = false;
+                setConnectionStatus('reconnecting');
+            }
+        });
         channel.listen('.game.updated', ({ game }) => {
             if (isActive) {
                 onGameUpdate(game);
@@ -91,21 +114,34 @@ export default function GameChat({ gameId, playerToken, playerIndex, onGameUpdat
         const connection = echo.connector.pusher.connection;
         const updateConnectionStatus = ({ current }) => {
             if (isActive) {
-                setConnectionStatus(current);
-
                 if (current === 'connected') {
+                    if (!isRealtimeActive) {
+                        setConnectionStatus('connecting');
+                    }
+
                     refreshGame();
                     refreshMessages();
+                } else {
+                    isRealtimeActive = false;
+                    setConnectionStatus(current);
                 }
             }
         };
         connection.bind('state_change', updateConnectionStatus);
-        setConnectionStatus(connection.state);
+        setConnectionStatus(connection.state === 'connected' ? 'connecting' : connection.state);
 
         refreshGame();
         refreshMessages();
-        const fallbackInterval = window.setInterval(refreshGame, 15000);
-        const fallbackMessageInterval = window.setInterval(refreshMessages, 15000);
+        const fallbackInterval = window.setInterval(() => {
+            if (!isRealtimeActive) {
+                refreshGame();
+            }
+        }, 2000);
+        const fallbackMessageInterval = window.setInterval(() => {
+            if (!isRealtimeActive) {
+                refreshMessages();
+            }
+        }, 1000);
 
         return () => {
             isActive = false;

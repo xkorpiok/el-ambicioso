@@ -85,14 +85,15 @@ export default function AmbiciosoGame() {
     const currentPlayer = game?.players?.[game.current_player_index];
     const hasWinner = game?.status === 'finished';
     const isMyTurn = myPlayerIndex === game?.current_player_index;
+    const joinedPlayerCount = game?.players?.filter((player) => player.joined).length ?? 0;
     const registrationPot = maxPlayers * (Number(betPerPlayer) || 0);
     const totalPot = game ? getTotalPot(game.players) : 0;
     const turnDeadline = game?.turn_started_at
-        ? Date.parse(game.turn_started_at) + 15000
+        ? Date.parse(game.turn_started_at) + 20000
         : null;
     const turnSecondsRemaining = turnDeadline
         ? Math.max(0, Math.ceil((turnDeadline - clockNow) / 1000))
-        : 15;
+        : 20;
 
     useEffect(() => {
         let isActive = true;
@@ -183,7 +184,7 @@ export default function AmbiciosoGame() {
             }
         }
 
-        const deadline = Date.parse(game.turn_started_at) + 15000;
+        const deadline = Date.parse(game.turn_started_at) + 20000;
         timeoutId = window.setTimeout(refreshExpiredTurn, Math.max(0, deadline - Date.now()));
 
         return () => {
@@ -518,7 +519,7 @@ export default function AmbiciosoGame() {
                     </div>
 
                     <div className="mt-7 space-y-3">
-                        <h2 className="font-bold">Jugadores</h2>
+                        <h2 className="font-bold">Jugadores ({joinedPlayerCount}/{game.players.length})</h2>
                         {game.players.map((player, index) => (
                             <div key={`${player.name}-${index}`} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-4 py-3">
                                 <span className="font-semibold">{player.name ?? `Jugador ${index + 1}`}{index === myPlayerIndex ? ' (tú)' : ''}</span>
@@ -530,8 +531,40 @@ export default function AmbiciosoGame() {
                     </div>
 
                     <p className="mt-5 text-sm text-slate-400">
-                        La partida comenzará automáticamente cuando todos los jugadores se hayan unido.
+                        Se inicia automáticamente cuando se ocupen todos los cupos. Con dos o más jugadores unidos, el creador puede iniciarla antes.
                     </p>
+                    {myPlayerIndex === 0 ? (
+                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                            <button
+                                type="button"
+                                onClick={() => runAction(() => postJson(
+                                    `/games/${game.id}/players`,
+                                    {},
+                                    playerToken,
+                                    myPlayerIndex
+                                ))}
+                                disabled={loading || game.players.length >= 10}
+                                className="rounded-xl border border-amber-400/50 px-4 py-3 font-bold text-amber-200 transition hover:border-amber-300 hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                Añadir jugador
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => runAction(() => postJson(
+                                    `/games/${game.id}/start`,
+                                    {},
+                                    playerToken,
+                                    myPlayerIndex
+                                ))}
+                                disabled={loading || joinedPlayerCount < 2}
+                                className="rounded-xl bg-amber-400 px-4 py-3 font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                Iniciar partida
+                            </button>
+                        </div>
+                    ) : (
+                        <p className="mt-5 text-sm text-slate-400">Esperando a que el creador añada jugadores o inicie la partida.</p>
+                    )}
                     <GameChat
                         gameId={game.id}
                         playerToken={playerToken}

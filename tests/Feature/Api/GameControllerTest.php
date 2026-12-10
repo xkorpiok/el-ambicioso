@@ -178,6 +178,97 @@ class GameControllerTest extends TestCase
             ->assertJsonPath('game.players.2.name', 'Carlos');
     }
 
+    public function test_room_creator_can_add_a_player_slot_before_starting(): void
+    {
+        $created = $this->postJson('/api/games', [
+            'target_score' => 100,
+            'bet_per_player' => 5000,
+            'creator_name' => 'Henry',
+            'max_players' => 2,
+        ])->assertCreated();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$created->json('player_token'),
+            'X-Player-Index' => '0',
+        ])->postJson("/api/games/{$created->json('game.id')}/players")
+            ->assertOk()
+            ->assertJsonPath('game.status', 'waiting')
+            ->assertJsonCount(3, 'game.players')
+            ->assertJsonPath('game.players.2.joined', false);
+    }
+
+    public function test_creator_can_start_with_only_the_players_who_joined(): void
+    {
+        $created = $this->postJson('/api/games', [
+            'target_score' => 100,
+            'bet_per_player' => 5000,
+            'creator_name' => 'Henry',
+            'max_players' => 3,
+        ])->assertCreated();
+        $this->postJson('/api/games/join', [
+            'join_code' => $created->json('game.join_code'),
+            'name' => 'María',
+        ])->assertOk();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$created->json('player_token'),
+            'X-Player-Index' => '0',
+        ])->postJson("/api/games/{$created->json('game.id')}/start")
+            ->assertOk()
+            ->assertJsonPath('game.status', 'playing')
+            ->assertJsonCount(2, 'game.players');
+
+        $game = Game::findOrFail($created->json('game.id'));
+        $this->assertSame(2, count($game->players));
+        $this->assertSame(0, $game->current_player_index);
+        $this->assertNotNull($game->turn_started_at);
+    }
+
+    public function test_room_cannot_start_until_two_players_have_joined(): void
+    {
+        $created = $this->postJson('/api/games', [
+            'target_score' => 100,
+            'bet_per_player' => 5000,
+            'creator_name' => 'Henry',
+            'max_players' => 3,
+        ])->assertCreated();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$created->json('player_token'),
+            'X-Player-Index' => '0',
+        ])->postJson("/api/games/{$created->json('game.id')}/start")
+            ->assertUnprocessable();
+
+        $this->assertSame('waiting', Game::findOrFail($created->json('game.id'))->status);
+    }
+
+    public function test_non_creator_cannot_add_a_player_slot_or_start_the_room(): void
+    {
+        $created = $this->postJson('/api/games', [
+            'target_score' => 100,
+            'bet_per_player' => 5000,
+            'creator_name' => 'Henry',
+            'max_players' => 3,
+        ])->assertCreated();
+        $joined = $this->postJson('/api/games/join', [
+            'join_code' => $created->json('game.join_code'),
+            'name' => 'María',
+        ])->assertOk();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$joined->json('player_token'),
+            'X-Player-Index' => '1',
+        ])->postJson("/api/games/{$created->json('game.id')}/players")->assertForbidden();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$joined->json('player_token'),
+            'X-Player-Index' => '1',
+        ])->postJson("/api/games/{$created->json('game.id')}/start")->assertForbidden();
+
+        $this->assertSame(3, count(Game::findOrFail($created->json('game.id'))->players));
+        $this->assertSame('waiting', Game::findOrFail($created->json('game.id'))->status);
+    }
+
     public function test_store_assigns_the_fixed_bet_to_every_player(): void
     {
         $response = $this->postJson('/api/games', [
@@ -343,12 +434,12 @@ class GameControllerTest extends TestCase
         $this->assertSame(0, $game->fresh()->players[1]['score']);
     }
 
-    public function test_show_advances_the_turn_after_fifteen_seconds_without_a_roll(): void
+    public function test_show_advances_the_turn_after_twenty_seconds_without_a_roll(): void
     {
         $this->travelTo(now()->startOfSecond());
         $game = Game::factory()->create([
             'turn_accumulated' => 6,
-            'turn_started_at' => now()->subSeconds(15),
+            'turn_started_at' => now()->subSeconds(20),
         ]);
         $this->authenticatePlayer($game);
         Event::fake([GameUpdated::class]);
@@ -365,12 +456,12 @@ class GameControllerTest extends TestCase
         Event::assertDispatched(GameUpdated::class);
     }
 
-    public function test_turn_does_not_expire_before_fifteen_seconds(): void
+    public function test_turn_does_not_expire_before_twenty_seconds(): void
     {
         $this->travelTo(now()->startOfSecond());
         $game = Game::factory()->create([
             'turn_accumulated' => 6,
-            'turn_started_at' => now()->subSeconds(14),
+            'turn_started_at' => now()->subSeconds(19),
         ]);
         $this->authenticatePlayer($game);
 
@@ -384,7 +475,7 @@ class GameControllerTest extends TestCase
     {
         $this->travelTo(now()->startOfSecond());
         $game = Game::factory()->create([
-            'turn_started_at' => now()->subSeconds(16),
+            'turn_started_at' => now()->subSeconds(21),
         ]);
         $this->authenticatePlayer($game);
         $this->mock(GameDice::class, function (MockInterface $mock): void {
